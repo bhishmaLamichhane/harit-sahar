@@ -1,0 +1,55 @@
+# ─────────────────────────────────────────────────────────────────
+# Dockerfile.api — NestJS API (monorepo-aware)
+# Build context: repo root
+# ─────────────────────────────────────────────────────────────────
+
+# ── Stage 1: Build ───────────────────────────────────────────────
+FROM node:20-alpine AS builder
+WORKDIR /repo
+
+# Copy root workspace manifests + lockfile first (better layer cache)
+COPY package.json package-lock.json ./
+COPY apps/api/package.json ./apps/api/
+
+# Stub sibling workspace manifests so npm install doesn't error on
+# missing workspace directories
+RUN mkdir -p apps/web apps/mobile packages/shared \
+ && echo '{"name":"@harit-sahar/web","version":"0","private":true}' > apps/web/package.json \
+ && echo '{"name":"@harit-sahar/mobile","version":"0","private":true}' > apps/mobile/package.json \
+ && echo '{"name":"@harit-sahar/shared","version":"0","private":true}' > packages/shared/package.json
+
+RUN npm ci --workspace=apps/api --include-workspace-root
+
+# Copy API source + Prisma schema
+COPY apps/api ./apps/api
+
+RUN cd apps/api && npx prisma generate
+RUN cd apps/api && npm run build
+
+# ── Stage 2: Production image ────────────────────────────────────
+FROM node:20-alpine AS production
+WORKDIR /repo
+
+ENV NODE_ENV=production
+
+RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+
+# Reinstall only production deps
+COPY package.json package-lock.json ./
+COPY apps/api/package.json ./apps/api/
+RUN mkdir -p apps/web apps/mobile packages/shared \
+ && echo '{"name":"@harit-sahar/web","version":"0","private":true}' > apps/web/package.json \
+ && echo '{"name":"@harit-sahar/mobile","version":"0","private":true}' > apps/mobile/package.json \
+ && echo '{"name":"@harit-sahar/shared","version":"0","private":true}' > packages/shared/package.json
+RUN npm ci --workspace=apps/api --include-workspace-root --omit=dev
+
+# Copy compiled output and Prisma artefacts from builder
+COPY --from=builder /repo/apps/api/dist        ./apps/api/dist
+COPY --from=builder /repo/apps/api/prisma      ./apps/api/prisma
+COPY --from=builder /repo/node_modules/.prisma ./node_modules/.prisma
+
+USER appuser
+WORKDIR /repo/apps/api
+
+EXPOSE 4000
+CMD ["node", "dist/main"]

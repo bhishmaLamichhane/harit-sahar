@@ -1,0 +1,88 @@
+services:
+  # ── PostgreSQL ─────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: harit_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: harit_user
+      POSTGRES_PASSWORD: harit_pass
+      POSTGRES_DB: harit_sahar_db
+    ports:
+      - '5432:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U harit_user -d harit_sahar_db']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Redis ─────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: harit_redis
+    restart: unless-stopped
+    ports:
+      - '6379:6379'
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── API (NestJS) ───────────────────────────
+  api:
+    build:
+      context: .                          # repo root — gives Dockerfile access to lockfile
+      dockerfile: docker/Dockerfile.api
+    container_name: harit_api
+    restart: unless-stopped
+    ports:
+      - '4000:4000'
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://harit_user:harit_pass@postgres:5432/harit_sahar_db
+      REDIS_URL: redis://redis:6379
+    env_file:
+      - apps/api/.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # ── Web (Next.js) ──────────────────────────
+  web:
+    build:
+      context: .                          # repo root
+      dockerfile: docker/Dockerfile.web
+    container_name: harit_web
+    restart: unless-stopped
+    ports:
+      - '3000:3000'
+    environment:
+      NEXT_PUBLIC_API_URL: http://api:4000/api/v1
+    depends_on:
+      - api
+
+  # ── Adminer (DB GUI) ───────────────────────
+  adminer:
+    image: adminer:latest
+    container_name: harit_adminer
+    restart: unless-stopped
+    ports:
+      - '8080:8080'
+    depends_on:
+      - postgres
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  default:
+    name: harit_network

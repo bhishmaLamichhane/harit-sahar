@@ -1,0 +1,368 @@
+// ─────────────────────────────────────────────────────────────────
+// Harit Sahar — Prisma Schema
+// Database: PostgreSQL
+// ─────────────────────────────────────────────────────────────────
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ── Enums ─────────────────────────────────────────────────────────
+
+enum UserRole {
+  HOUSEHOLD
+  COLLECTOR
+  RECYCLER
+  ADMIN
+  MUNICIPALITY
+}
+
+enum WasteCategory {
+  ORGANIC
+  PLASTIC
+  PAPER
+  HAZARDOUS
+  METAL
+  GLASS
+  ELECTRONIC
+  MIXED
+}
+
+enum PickupStatus {
+  PENDING
+  ASSIGNED
+  COLLECTOR_EN_ROUTE
+  ARRIVED
+  COLLECTED
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  ESEWA
+  KHALTI
+  CASH
+  CREDITS
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum RewardType {
+  EARNED
+  REDEEMED
+  EXPIRED
+  BONUS
+}
+
+enum OrderStatus {
+  PLACED
+  CONFIRMED
+  PROCESSING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+  REFUNDED
+}
+
+// ── Models ────────────────────────────────────────────────────────
+
+model User {
+  id              String    @id @default(cuid())
+  phone           String    @unique
+  name            String?
+  email           String?   @unique
+  avatarUrl       String?
+  role            UserRole  @default(HOUSEHOLD)
+  languagePref    String    @default("en") // "en" | "ne"
+  pointsBalance   Int       @default(0)
+  isVerified      Boolean   @default(false)
+  isActive        Boolean   @default(true)
+  firebaseUid     String?   @unique
+  address         String?
+  ward            String?   // Kathmandu ward number
+  city            String    @default("Kathmandu")
+  latitude        Float?
+  longitude       Float?
+
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
+
+  // Relations
+  pickupRequests   PickupRequest[]
+  collectorProfile Collector?
+  recyclerProfile  Recycler?
+  rewardHistory    RewardTransaction[]
+  orders           Order[]
+  notifications    Notification[]
+  otpCodes         OtpCode[]
+
+  @@map("users")
+}
+
+model OtpCode {
+  id         String   @id @default(cuid())
+  phone      String
+  code       String
+  expiresAt  DateTime
+  used       Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  user       User?    @relation(fields: [userId], references: [id])
+  userId     String?
+
+  @@index([phone])
+  @@map("otp_codes")
+}
+
+model Collector {
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  vehicleType   String?  // "bicycle" | "motorbike" | "truck"
+  vehicleNumber String?
+  serviceAreas  String[] // ward numbers
+  isAvailable   Boolean  @default(false)
+  isOnline      Boolean  @default(false)
+  rating        Float    @default(0)
+  totalPickups  Int      @default(0)
+  totalEarnings Float    @default(0)
+  bankAccount   String?
+  bankName      String?
+  aadhaarNumber String?  // Nepal national ID
+  latitude      Float?
+  longitude     Float?
+  lastLocationAt DateTime?
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user          User            @relation(fields: [userId], references: [id])
+  pickupJobs    PickupRequest[]
+  earnings      CollectorEarning[]
+
+  @@map("collectors")
+}
+
+model CollectorEarning {
+  id          String   @id @default(cuid())
+  collectorId String
+  pickupId    String?
+  amount      Float
+  date        DateTime @default(now())
+  note        String?
+
+  collector   Collector @relation(fields: [collectorId], references: [id])
+
+  @@map("collector_earnings")
+}
+
+model PickupRequest {
+  id              String        @id @default(cuid())
+  userId          String
+  collectorId     String?
+  status          PickupStatus  @default(PENDING)
+  wasteCategories WasteCategory[]
+  estimatedWeight Float?        // kg
+  actualWeight    Float?        // kg (filled after collection)
+  scheduledAt     DateTime?
+  collectedAt     DateTime?
+  completedAt     DateTime?
+  address         String
+  latitude        Float
+  longitude       Float
+  ward            String?
+  notes           String?
+  proofPhotoUrl   String?       // uploaded by collector
+  aiClassification Json?        // result from AI classifier
+  rewardPoints    Int           @default(0)
+  cancellationReason String?
+
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  user            User          @relation(fields: [userId], references: [id])
+  collector       Collector?    @relation(fields: [collectorId], references: [id])
+  wasteEntries    WasteEntry[]
+
+  @@index([userId])
+  @@index([collectorId])
+  @@index([status])
+  @@index([scheduledAt])
+  @@map("pickup_requests")
+}
+
+model WasteEntry {
+  id          String        @id @default(cuid())
+  pickupId    String
+  category    WasteCategory
+  weightKg    Float
+  recyclerId  String?
+  notes       String?
+
+  createdAt   DateTime      @default(now())
+
+  pickup      PickupRequest @relation(fields: [pickupId], references: [id])
+  recycler    Recycler?     @relation(fields: [recyclerId], references: [id])
+
+  @@map("waste_entries")
+}
+
+model Recycler {
+  id              String          @id @default(cuid())
+  userId          String          @unique
+  businessName    String
+  registrationNo  String?
+  address         String
+  latitude        Float?
+  longitude       Float?
+  ward            String?
+  city            String          @default("Kathmandu")
+  acceptedTypes   WasteCategory[]
+  capacityKgPerDay Float?
+  currentStockKg  Float           @default(0)
+  contactPerson   String?
+  contactPhone    String?
+  isVerified      Boolean         @default(false)
+  isActive        Boolean         @default(true)
+  logoUrl         String?
+
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  user            User            @relation(fields: [userId], references: [id])
+  wasteEntries    WasteEntry[]
+  listings        MarketplaceListing[]
+
+  @@map("recyclers")
+}
+
+model MarketplaceListing {
+  id            String    @id @default(cuid())
+  recyclerId    String
+  productName   String
+  description   String?
+  category      WasteCategory
+  pricePerUnit  Float
+  unit          String    // "kg" | "piece" | "sqft" | "bag"
+  stockQuantity Float
+  minOrderQty   Float     @default(1)
+  imageUrl      String?
+  isActive      Boolean   @default(true)
+  tags          String[]
+
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  recycler      Recycler  @relation(fields: [recyclerId], references: [id])
+  orderItems    OrderItem[]
+
+  @@index([category])
+  @@index([recyclerId])
+  @@map("marketplace_listings")
+}
+
+model Order {
+  id              String        @id @default(cuid())
+  buyerId         String
+  status          OrderStatus   @default(PLACED)
+  totalAmount     Float
+  paymentMethod   PaymentMethod?
+  paymentStatus   PaymentStatus @default(PENDING)
+  paymentRef      String?       // eSewa/Khalti transaction ID
+  deliveryAddress String
+  deliveryNotes   String?
+  deliveredAt     DateTime?
+
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  buyer           User          @relation(fields: [buyerId], references: [id])
+  items           OrderItem[]
+
+  @@index([buyerId])
+  @@index([status])
+  @@map("orders")
+}
+
+model OrderItem {
+  id          String             @id @default(cuid())
+  orderId     String
+  listingId   String
+  quantity    Float
+  unitPrice   Float
+  subtotal    Float
+
+  order       Order              @relation(fields: [orderId], references: [id])
+  listing     MarketplaceListing @relation(fields: [listingId], references: [id])
+
+  @@map("order_items")
+}
+
+model RewardTransaction {
+  id          String     @id @default(cuid())
+  userId      String
+  points      Int
+  type        RewardType
+  reference   String?    // pickup ID, order ID, etc.
+  description String?
+  balanceAfter Int
+
+  createdAt   DateTime   @default(now())
+
+  user        User       @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@map("reward_transactions")
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  type      String   // "PICKUP_ASSIGNED" | "COLLECTOR_NEARBY" | "REWARD_EARNED" | etc.
+  title     String
+  titleNe   String?  // Nepali title
+  body      String
+  bodyNe    String?  // Nepali body
+  data      Json?
+  sentAt    DateTime @default(now())
+  readAt    DateTime?
+  fcmId     String?
+
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@map("notifications")
+}
+
+model DailyAnalytics {
+  id                String   @id @default(cuid())
+  date              DateTime @db.Date
+  ward              String?
+  city              String   @default("Kathmandu")
+  totalPickups      Int      @default(0)
+  completedPickups  Int      @default(0)
+  totalWeightKg     Float    @default(0)
+  organicKg         Float    @default(0)
+  plasticKg         Float    @default(0)
+  paperKg           Float    @default(0)
+  hazardousKg       Float    @default(0)
+  metalKg           Float    @default(0)
+  activeCollectors  Int      @default(0)
+  activeHouseholds  Int      @default(0)
+  co2SavedKg        Float    @default(0)
+
+  createdAt         DateTime @default(now())
+
+  @@unique([date, ward, city])
+  @@map("daily_analytics")
+}
